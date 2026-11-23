@@ -192,6 +192,8 @@ export default function Product() {
           {filteredProducts.map(product => (
             <div
               key={product.id}
+              data-product-id={product.id}
+              data-category={product.category}
               className="border rounded-lg p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col min-h-[420px]"
             >
               <img
