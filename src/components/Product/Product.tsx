@@ -115,10 +115,6 @@ export default function Product() {
             value={filters.search}
             onChange={(e) => dispatch(setProductFilters({ search: e.target.value }))}
             autoFocus
-            {...{
-              'tool-name': 'search_products_input',
-              'tool-description': 'Interactive search input to filter displayed products by keyword',
-            }}
           />
         </div>
 

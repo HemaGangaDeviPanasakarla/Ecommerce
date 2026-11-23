@@ -12,6 +12,17 @@ import { createProductTools } from './tools/productTools';
 import { createCartTools } from './tools/cartTools';
 import { createCheckoutTools } from './tools/checkoutTools';
 
+const TOOL_NAMES_EVENT = 'webmcp:ready';
+
+function announceTools(toolCount: number, tools: string[]): void {
+  (window as any).__WEBMCP_READY__ = toolCount > 0;
+  document.dispatchEvent(
+    new CustomEvent(TOOL_NAMES_EVENT, {
+      detail: { toolCount, tools },
+    })
+  );
+}
+
 export function useWebMCP() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -40,6 +51,7 @@ export function useWebMCP() {
     });
 
     const allTools = [...productTools, ...cartTools, ...checkoutTools];
+    const toolNames = allTools.map((tool) => tool.name);
 
     // Register each tool with the AbortSignal
     Promise.all(
@@ -49,18 +61,20 @@ export function useWebMCP() {
         })
       )
     ).then(() => {
+      if (signal.aborted) return;
       console.log(
         `%c[WebMCP]%c Successfully registered ${allTools.length} tools:`,
         'color: #0ea5e9; font-weight: bold;',
         'color: inherit;',
-        allTools.map((t) => t.name)
+        toolNames
       );
+      announceTools(allTools.length, toolNames);
     });
 
     return () => {
       // Abort signal automatically triggers unregistration of all tools
       abortController.abort();
+      announceTools(0, []);
     };
   }, [dispatch, navigate]);
 }
-

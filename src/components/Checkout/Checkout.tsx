@@ -96,8 +96,8 @@ export default function Checkout() {
             onSubmit={handleSubmit}
             className="space-y-4"
             {...{
-              'tool-name': 'submit_checkout_form',
-              'tool-description': 'Submit customer shipping details and payment method to complete the checkout order.',
+              toolname: 'checkout_shipping_form',
+              tooldescription: 'Fill the checkout form with the customer shipping details and payment method. The shopper still reviews and submits the order.',
             }}
           >
             <div>
@@ -110,7 +110,7 @@ export default function Checkout() {
                 onChange={handleInputChange}
                 className={`w-full p-3 border rounded ${errors.name ? 'border-red-500' : 'border-gray-300'}`}
                 placeholder="Enter your full name"
-                {...{ 'tool-prop-description': 'Full legal name of the recipient' }}
+                {...{ toolparamdescription: 'Full legal name of the recipient' }}
               />
               {errors.name && <p className="text-red-500 text-sm mt-1">{errors.name}</p>}
             </div>
@@ -125,7 +125,7 @@ export default function Checkout() {
                 onChange={handleInputChange}
                 className={`w-full p-3 border rounded ${errors.email ? 'border-red-500' : 'border-gray-300'}`}
                 placeholder="Enter your email"
-                {...{ 'tool-prop-description': 'Email address for order receipts and confirmation' }}
+                {...{ toolparamdescription: 'Email address for order receipts and confirmation' }}
               />
               {errors.email && <p className="text-red-500 text-sm mt-1">{errors.email}</p>}
             </div>
@@ -140,7 +140,7 @@ export default function Checkout() {
                 rows={3}
                 className={`w-full p-3 border rounded ${errors.address ? 'border-red-500' : 'border-gray-300'}`}
                 placeholder="Enter your complete address"
-                {...{ 'tool-prop-description': 'Complete physical delivery address' }}
+                {...{ toolparamdescription: 'Complete physical delivery address' }}
               />
               {errors.address && <p className="text-red-500 text-sm mt-1">{errors.address}</p>}
             </div>
@@ -153,7 +153,7 @@ export default function Checkout() {
                 value={formData.paymentOption}
                 onChange={handleInputChange}
                 className={`w-full p-3 border rounded ${errors.paymentOption ? 'border-red-500' : 'border-gray-300'}`}
-                {...{ 'tool-prop-description': 'Selected payment method (Phone Pay, Gpay, Cash on Delivery)' }}
+                {...{ toolparamdescription: 'Selected payment method (Phone Pay, Gpay, Cash on Delivery)' }}
               >
                 <option value="select any option">Select payment method</option>
                 <option value="Phone Pay">Phone Pay</option>

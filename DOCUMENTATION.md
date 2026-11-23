@@ -1,250 +1,292 @@
-# E-Commerce Storefront with WebMCP & Groq LLM — Technical Documentation
+# E-Commerce Storefront with WebMCP — Technical Documentation
 
-> **Single source of truth** describing the current architecture, frontend, backend APIs, WebMCP middleware, Groq LLM integration, Vite proxy, end-to-end flows, security guardrails, and verification steps.
+> **Purpose:** technical reference for the "Our Styles" storefront, its WebMCP layer, the 14 imperative tools, the declarative checkout form, and the Playwright MCP bridge used by external agents.
 
----
+Interaction is performed by **external agents** — opencode, Claude Code, Claude Desktop, or any MCP client — through WebMCP tools exposed by the store. **There is no in-app chatbot** and no conversational UI inside the storefront.
 
 ## 1. Overview & Tech Stack
 
-**Our Styles** is a React + TypeScript e-commerce storefront equipped with an in-app **AI Shopping Assistant** powered by **Groq LLM** and standardized **WebMCP (Web Model Context Protocol)** tools.
+**Our Styles** is a React + TypeScript storefront. It renders products from FakeStore and exposes browser-side WebMCP tools. A Playwright MCP server launches Chrome with native WebMCP enabled, discovers the store's tools, and presents them to the external agent as `webmcp_<name>` tools.
 
 | Layer | Technology | Version / Source |
 |---|---|---|
-| **UI Framework** | React + TypeScript | `react` `^19.1.0`, `typescript` `~5.8.3` |
-| **Build & Dev Server** | Vite + Tailwind CSS | `vite` `^6.3.5`, `@tailwindcss/vite` `^4.1.10` |
-| **State Management** | Redux Toolkit + React Redux | `@reduxjs/toolkit` `^2.8.2`, `react-redux` `^9.2.0` |
-| **Routing** | React Router DOM (`HashRouter`) | `react-router-dom` `^7.6.2` |
-| **Notifications & Icons** | React Toastify, React Icons, FontAwesome | `react-toastify` `^11.0.5`, `react-icons` `^5.5.0` |
-| **LLM Inference** | Groq Chat Completions API (OpenAI-compatible tool calling) | `openai/gpt-oss-20b` (default), `openai/gpt-oss-120b` |
-| **Product Catalog Backend** | FakeStore REST API | `https://fakestoreapi.com` |
-| **Tool Protocol** | WebMCP (`navigator.modelContext` / `document.modelContext`) | `src/webmcp/` (9 imperative tools + 2 HTML tags) |
+| UI | React + TypeScript | `react` `^19.1.0`, `typescript` `~5.8.3` |
+| Build | Vite + Tailwind CSS | `vite` `^6.3.5`, `tailwindcss` `^4.1.10` |
+| State | Redux Toolkit + React Redux | `@reduxjs/toolkit` `^2.8.2`, `react-redux` `^9.2.0` |
+| Routing | React Router DOM (`HashRouter`) | `react-router-dom` `^7.6.2` |
+| Notifications/icons | React Toastify, React Icons, FontAwesome | `react-toastify` `^11.0.5`, `react-icons` `^5.5.0` |
+| Catalog | FakeStore REST API | `https://fakestoreapi.com` |
+| Tool protocol | WebMCP (`document.modelContext`) | 14 imperative tools + 1 declarative form |
+| Agent bridge | Playwright MCP | `@playwright/mcp` via `mcp/playwright-mcp.json` |
 
----
+**Base path:** `/Ecommerce/`. **Dev URL:** `http://localhost:5173/Ecommerce/`. **Routes:** `#/home`, `#/products`, `#/checkout`.
 
 ## 2. Repository Structure
 
 ```text
 Ecommerce/
-├── .env                                    # Non-secret defaults (GROQ_MODEL, VITE_GROQ_API_URL)
-├── .gitignore                              # Ignores *.local (put secret GROQ_API_KEY in .env.local)
-├── DOCUMENTATION.md                        # This documentation
-├── package.json                            # Scripts & dependencies
-├── vite.config.ts                          # Vite config (base: /Ecommerce/) + groqProxyPlugin
+├── .mcp.json, opencode.json              # Claude Code and opencode MCP configs
+├── AGENTS.md, CLAUDE.md                  # Agent operating guide / Claude Desktop setup
+├── mcp/playwright-mcp.json               # Chrome launch options (WebMCP flag)
+├── DOCUMENTATION.md, PROJECT_WORKFLOW.md
+├── package.json, vite.config.ts, index.html
 └── src/
-    ├── main.tsx                            # React root + Redux Provider
-    ├── App.tsx                             # Router, WebMCPManager, Layout, AIAssistant, ToastContainer
-    ├── store.ts                            # Redux store (cart + products reducers)
-    ├── hooks.ts                            # Typed Redux hooks (useAppDispatch, useAppSelector)
-    ├── components/
-    │   ├── Header/Header.tsx               # Navigation & live cart item count badge
-    │   ├── Home/Home.tsx                   # Landing page
-    │   ├── Product/Product.tsx             # Catalog page with search/category/price/rating filters
-    │   ├── Cart/Cart.tsx                   # Slide-over shopping cart drawer
-    │   ├── Checkout/Checkout.tsx           # Shipping & payment form + order confirmation
-    │   ├── Footer/Footer.tsx               # Page footer
-    │   └── AIAssistant/AIAssistant.tsx     # Floating Groq LLM + WebMCP chat assistant & settings UI
-    ├── features/
-    │   ├── cart/
-    │   │   ├── cartSlice.tsx               # Cart reducers + localStorage['cartItems'] sync
-    │   │   └── types.ts                    # CartItem types
-    │   └── products/
-    │       ├── productsSlice.ts            # fetchProducts async thunk + catalog state
-    │       └── types.ts                    # Product interface
-    ├── services/
-    │   ├── productService.ts               # FakeStore REST API client
-    │   └── groqAgentService.ts             # Groq LLM client + multi-round WebMCP tool loop
+    ├── main.tsx, App.tsx, store.ts, hooks.ts
+    ├── components/{Header,Home,Product,Cart,Checkout,Footer}/
+    ├── features/cart/{cartSlice.tsx,types.ts}
+    ├── features/products/{productsSlice.ts,types.ts}
+    ├── features/checkout/checkoutSlice.ts
+    ├── services/productService.ts
     └── webmcp/
-        ├── types.ts                        # WebMCPTool, JSONSchema, ModelContext types
-        ├── registry.ts                     # WebMCPRegistry + initializeWebMCP()
-        ├── useWebMCP.ts                    # React hook registering all 9 tools with AbortSignal
-        ├── WebMCPManager.tsx               # Headless component mounted in App.tsx
-        └── tools/
-            ├── productTools.ts             # search_products, get_product_details, filter_products
-            ├── cartTools.ts                # get_cart, add_to_cart, update_cart, remove_from_cart
-            └── checkoutTools.ts            # apply_coupon, start_checkout
+        ├── types.ts, registry.ts, useWebMCP.ts, WebMCPManager.tsx
+        └── tools/{productTools.ts,cartTools.ts,checkoutTools.ts}
 ```
 
----
+There is no in-app conversational component and no service that calls a model provider. The only outbound network traffic is to FakeStore.
 
-## 3. End-to-End System Architecture
+## 3. Architecture
 
 ```mermaid
 flowchart TD
-    subgraph UI["Frontend UI (React 19 + Redux + Router)"]
-        App["App.tsx (/home, /products, /checkout)"]
-        Pages["Header / Product / Cart / Checkout"]
-        Chat["AIAssistant.tsx (Chat + Settings + Traces + Cards)"]
-        Redux["Redux Store (cartSlice + productsSlice)"]
-        LS["localStorage['cartItems']"]
-    end
+    Agent["External agent<br/>opencode / Claude Code / Claude Desktop / MCP client"]
+    MCP["MCP over stdio<br/>webmcp_* tools"]
+    PW["Playwright MCP"]
+    Chrome["Chrome<br/>--enable-features=WebMCP"]
+    Native["Native document.modelContext"]
+    Reg["webMCPRegistry<br/>forwarding + polyfill"]
+    Tools["14 imperative tools"]
+    Form["Declarative form<br/>checkout_shipping_form"]
+    Redux["Redux store"]
+    UI["Header / Product / Cart / Checkout"]
+    FakeStore["FakeStore API<br/>/products, /products/:id"]
 
-    subgraph WebMCP["WebMCP Middleware (src/webmcp/)"]
-        Mgr["WebMCPManager -> useWebMCP()"]
-        Reg["webMCPRegistry (navigator / document.modelContext)"]
-        Tools["9 Imperative Tools (productTools, cartTools, checkoutTools)"]
-        Tags["2 Declarative HTML tags (Product.tsx, Checkout.tsx)"]
-    end
-
-    subgraph LLM["Groq LLM + Proxy Layer"]
-        Agent["groqAgentService.ts (runGroqShoppingAgent)"]
-        Proxy["vite.config.ts (/Ecommerce/api/groq/status & /chat)"]
-        Groq["Groq Cloud (api.groq.com/openai/v1/chat/completions)"]
-    end
-
-    subgraph Backend["External Store Backend"]
-        FakeStore["FakeStore REST API (fakestoreapi.com)"]
-    end
-
-    App --> Mgr --> Reg --> Tools
-    Pages --> Redux <--> LS
-    Pages -.-> Tags
-    Chat -->|"Prompt + History"| Agent
-    Agent -->|"webMCPRegistry.getTools()"| Reg
-    Agent -->|"POST chat + tools"| Proxy
-    Proxy -->|"Authorization: Bearer GROQ_API_KEY"| Groq
-    Groq -->|"tool_calls"| Agent
-    Agent -->|"webMCPRegistry.executeTool(name, args)"| Reg
-    Tools -->|"GET /products, /products/:id"| FakeStore
-    Tools -->|"dispatch addToCart / updateQuantity / removeFromCart"| Redux
-    Tools -->|"navigate('/checkout')"| App
+    Agent -->|"tool call"| MCP --> PW --> Chrome --> Native
+    Native -->|"execute"| Tools
+    Reg -->|"registerTool forwarding"| Native
+    Tools -->|"register"| Reg
+    Chrome -->|"discovery"| Form
+    Tools -->|"dispatch + navigate"| Redux
+    Form -->|"field values"| Redux
+    Redux -->|"selectors"| UI
+    Tools -->|"HTTP"| FakeStore
+    Native -->|"JSON result"| Agent
 ```
 
----
+The agent never manipulates Redux or the DOM directly. It invokes a discovered tool; the tool implementation performs the state change and returns JSON.
 
-## 4. Layer Details
+## 4. WebMCP Layer
 
-### 4.1 Frontend (React, Redux Toolkit, React Router)
-- **Entry & Routing:** `src/main.tsx` mounts `<App />` inside `<Provider store={store}>`. `src/App.tsx` sets up `HashRouter` with routes `/` (redirects to `/home`), `/home`, `/products`, `/checkout`, and fallback `*`.
-- **State Store (`src/store.ts`):**
-  - `products`: populated on `/products` via `fetchProducts()` thunk in `src/features/products/productsSlice.ts`.
-  - `cart`: hydrated from `localStorage.getItem('cartItems')` in `src/features/cart/cartSlice.tsx`. Every reducer (`addToCart`, `updateQuantity`, `removeFromCart`, `incrementQuantity`, `decrementQuantity`, `clearCart`) writes updated items back to `localStorage['cartItems']`.
-- **Reactive Sync:** `Header.tsx` and `Cart.tsx` read `state.cart.items` via `useAppSelector`, so UI badges, subtotals, and drawer contents update instantaneously whether triggered by buttons or by WebMCP tools.
+### 4.1 Types (`src/webmcp/types.ts`)
 
-### 4.2 Backend & External APIs
-- **Catalog API (`src/services/productService.ts`):**
-  - `productService.getProducts()` → `GET https://fakestoreapi.com/products`
-  - `productService.getProductById(id)` → `GET https://fakestoreapi.com/products/${id}`
-- **Cart & Order Handling:**
-  - Cart persistence runs client-side in Redux + `localStorage['cartItems']`.
-  - FakeStore API has no coupon/discount or payment endpoint; `apply_coupon` reports `status: 'UNAVAILABLE'`, and `Checkout.tsx` validates customer inputs (`name`, `email`, `address`, `paymentOption`), simulates a 1.5s order confirmation, and clears the cart with `clearCart()`.
+`WebMCPTool` is the spec-shaped registration:
 
-### 4.3 WebMCP Middleware (`src/webmcp/`)
-- **Initialization:** `WebMCPManager` invokes `useWebMCP()`, which calls `initializeWebMCP()` in `src/webmcp/registry.ts` to bind `webMCPRegistry` to `document.modelContext`, `navigator.modelContext`, and `window.modelContext` (preserving native browser implementations if already present, and delegating `registerTool` calls to native `navigator.modelContext` / `document.modelContext` when supported).
-- **Lifecycle Management:** All 9 tools are registered with an `AbortController` `signal` inside `useEffect`, ensuring clean unregistration on unmount.
-- **Declarative HTML Tags (for browser-native agents):**
-  - `src/components/Product/Product.tsx`: search `<input>` carries `tool-name="search_products_input"` and `tool-description`.
-  - `src/components/Checkout/Checkout.tsx`: `<form>` carries `tool-name="submit_checkout_form"` and `tool-description`, while `name`, `email`, `address`, and `paymentOption` inputs carry `tool-prop-description`.
+```ts
+interface WebMCPTool {
+  name: string; title?: string; description: string;
+  inputSchema: JSONSchema; outputSchema?: JSONSchema;
+  execute: (input: any, options?: { signal?: AbortSignal }) => Promise<any> | any;
+  annotations?: WebMCPAnnotations;
+  readOnlyHint?: boolean; consequentialHint?: boolean; // legacy
+}
+```
 
-#### Registered Imperative WebMCP Tools (9 Tools)
+`WebMCPAnnotations` has `readOnlyHint`, `untrustedContentHint`, `consequentialHint`, and `debugging`. `ModelContext` defines `registerTool`, `getTools`, and `executeTool`. Global declarations add optional `modelContext` to `Document`, `Navigator`, and `Window`.
 
-| Tool Name | Source File | Behavioral Hint | Parameters (`inputSchema`) | Action Performed |
+### 4.2 Registry (`src/webmcp/registry.ts`)
+
+`WebMCPRegistry extends EventTarget implements ModelContext`; the singleton is exported as `webMCPRegistry`.
+
+- **Validation:** names must be 1–128 characters matching `/^[A-Za-z0-9_.-]+$/`; descriptions must be non-empty; `execute` must be a function.
+- **Duplicates:** registering an existing name replaces the previous entry.
+- **Abort lifecycle:** an `AbortSignal` unregisters the tool; aborted registration returns without adding an entry.
+- **Native forwarding:** for each registration the registry checks `document.modelContext`, `navigator.modelContext`, and `window.modelContext` in order, skipping itself, duplicate contexts, and contexts without `registerTool`. It forwards a spec-shaped tool `{ name, title?, description, inputSchema, outputSchema?, annotations, execute }`. Forwarding failures are logged as warnings and do not break registration.
+- **Annotations:** top-level `readOnlyHint` and `consequentialHint` are merged into `annotations`; all four hints are normalized to booleans.
+- **`getTools()`:** returns descriptors sorted by name, without `execute` or origin information.
+- **`executeTool(toolOrName, input, options)`:** accepts a descriptor object or a name. Unknown names throw with the available tool names. Results become `JSON.stringify(result ?? null)`; rejections propagate.
+- **Events:** register and unregister dispatch `toolchange`.
+
+### 4.3 Initialization
+
+`initializeWebMCP()` binds the registry to missing `document`, `navigator`, and `window` aliases and never overwrites a native context. With Chrome's WebMCP feature enabled, native `document.modelContext` is detected and registrations are forwarded to it. Without a native context the registry acts as a polyfill. Console messages identify the mode:
+
+```text
+[WebMCP] Native modelContext detected; forwarding tool registrations to the browser.
+[WebMCP] No native modelContext found; installed WebMCPRegistry polyfill.
+```
+
+### 4.4 Hook and manager
+
+`WebMCPManager` is mounted inside the Redux Provider and HashRouter in `App.tsx` and calls `useWebMCP()`. On mount the hook calls `initializeWebMCP()`, creates one `AbortController`, builds tools with live app context, and registers all 14 tools with the signal:
+
+```ts
+createProductTools({ dispatch, getState: () => store.getState(), navigate });
+createCartTools({ dispatch, getState: () => store.getState() });
+createCheckoutTools({ dispatch, getState: () => store.getState(), navigate });
+webMCPRegistry.registerTool(tool, { signal });
+```
+
+It then sets `window.__WEBMCP_READY__ = true` and dispatches `document` event `webmcp:ready` with `{ toolCount, tools }`. Cleanup aborts the controller, unregisters all tools, sets `__WEBMCP_READY__ = false`, and announces count `0`. React StrictMode's double mount is handled by abort plus re-register.
+
+## 5. Declarative API
+
+`src/components/Checkout/Checkout.tsx` exposes the form declaratively:
+
+```tsx
+<form
+  toolname="checkout_shipping_form"
+  tooldescription="Fill the checkout form with the customer shipping details and payment method. The shopper still reviews and submits the order."
+>
+  <input name="name" toolparamdescription="Full legal name of the recipient" />
+  <input name="email" toolparamdescription="Email address for order receipts and confirmation" />
+  <textarea name="address" toolparamdescription="Complete physical delivery address" />
+  <select name="paymentOption" toolparamdescription="Selected payment method (Phone Pay, Gpay, Cash on Delivery)" />
+</form>
+```
+
+Exact attribute names: `toolname`, `tooldescription`, `toolparamdescription`. JSX uses object spreads because these are not standard React props. There is **no `toolautosubmit`**; the tool fills fields and the shopper still reviews and submits.
+
+**Lifecycle and limits**
+
+- The form exists only on `#/checkout` with at least one cart item and no confirmed order.
+- With an empty cart and no confirmed order, `Checkout.tsx` redirects to `/products`, so the form and tool disappear.
+- After confirmation the confirmation view replaces the form, so the tool unmounts.
+- Playwright MCP refreshes its dynamic catalog on page load/navigation, not on hash changes. A full reload on `#/checkout` with items is needed to discover `webmcp_checkout_shipping_form` as the 15th tool.
+- The 14 imperative tools remain available after any page load and are preferred.
+
+## 6. Imperative Tool Reference (14 Tools)
+
+| Tool | File | Parameters | Behavior | Effect |
 |---|---|---|---|---|
-| `search_products` | `productTools.ts` | `readOnlyHint: true` | `query` *(req)*, `category`, `minPrice`, `maxPrice`, `limit` | Fetches `productService.getProducts()`, matches all query words against `title` + optional filters |
-| `get_product_details` | `productTools.ts` | `readOnlyHint: true` | `productId` *(req)* | Fetches `productService.getProductById(productId)` including `description` |
-| `filter_products` | `productTools.ts` | `readOnlyHint: true` | `query`, `category`, `minPrice`, `maxPrice`, `minRating`, `limit` | Fetches `productService.getProducts()`, filters across category, price range, rating, and optional keyword |
-| `get_cart` | `cartTools.ts` | `readOnlyHint: true` | *(none)* | Reads `store.getState().cart.items`; computes `itemCount`, `uniqueItemCount`, `totalAmount`, item subtotals |
-| `add_to_cart` | `cartTools.ts` | `consequentialHint: true` | `productId` *(req)*, `quantity` *(def 1)*, `confirmed` *(def false)* | Looks up authentic price via `getProductById`; requires `confirmed: true`, else returns `requiresConfirmation: true`; dispatches `addToCart` + `toast.success` |
-| `update_cart` | `cartTools.ts` | `consequentialHint: true` | `productId` *(req)*, `quantity` *(req)* | Validates item is in cart; dispatches `removeFromCart` if `quantity === 0`, else `updateQuantity` + `toast.info` |
-| `remove_from_cart` | `cartTools.ts` | `consequentialHint: true` | `productId` *(req)* | Validates item is in cart; dispatches `removeFromCart` + `toast.info` |
-| `apply_coupon` | `checkoutTools.ts` | *(none)* | `code` *(req)* | Returns `{ applied: false, status: 'UNAVAILABLE', availableDiscount: 0 }` (honest API capability status) |
-| `start_checkout` | `checkoutTools.ts` | `consequentialHint: true` | `confirmed` *(def false)* | Checks cart non-empty (`CART_EMPTY`); requires `confirmed: true`, else returns `requiresConfirmation: true`; executes `navigate('/checkout')` |
+| `filter_products` | `productTools.ts` | `query`, `category` (`All`, `men's clothing`, `women's clothing`, `jewelery`, `electronics`), `minPrice`, `maxPrice`, `minRating` (0–5), `limit` (default 20, max 50) | Mutates filters; no confirmation | Loads catalog, applies filters, dispatches `setProductFilters`, navigates to `/products`, returns matches and `appliedToPage: true` |
+| `set_product_filters` | `productTools.ts` | Same as `filter_products` | Mutates filters; no confirmation | Same behavior; applies filters directly to the Products page |
+| `search_products` | `productTools.ts` | `query` (required), `category`, `minPrice`, `maxPrice`, `limit` (default 10) | Mutates filters; no confirmation | Validates query, filters by title, dispatches `setProductFilters`, navigates to `/products` |
+| `get_product_filters` | `productTools.ts` | None | `readOnlyHint: true` | Reads active Redux filters plus `totalProducts` and `totalMatches` |
+| `get_product_details` | `productTools.ts` | `productId` (required, positive integer) | `readOnlyHint: true` | Fetches `productService.getProductById(id)` including description |
+| `get_cart` | `cartTools.ts` | None | `readOnlyHint: true` | Returns item count, unique count, INR total, per-item subtotals |
+| `add_to_cart` | `cartTools.ts` | `productId` (required), `quantity` (default 1), `confirmed` (default false) | `consequentialHint: true`; confirmation gate | Fetches authentic price, ignores caller price; unconfirmed returns `requiresConfirmation`; confirmed dispatches `addToCart` and toasts |
+| `update_cart` | `cartTools.ts` | `productId`, `quantity` (0 or greater) | `consequentialHint: true`; immediate | Requires item in cart; `0` dispatches `removeFromCart`, else `updateQuantity`; toasts |
+| `remove_from_cart` | `cartTools.ts` | `productId` (required) | `consequentialHint: true`; immediate | Requires item in cart; dispatches `removeFromCart`; toasts |
+| `apply_coupon` | `checkoutTools.ts` | `code` (required) | No mutation | Always returns `{ applied: false, status: "UNAVAILABLE", availableDiscount: 0 }` |
+| `start_checkout` | `checkoutTools.ts` | `confirmed` (default false) | `consequentialHint: true`; confirmation gate | `CART_EMPTY` if empty; unconfirmed returns summary; confirmed resets a prior confirmation, navigates to `/checkout`, returns `CHECKOUT_READY` and `orderSummary` |
+| `get_checkout_form` | `checkoutTools.ts` | None | `readOnlyHint: true` | Returns form, errors, `isSubmitting`, `orderConfirmed`, `finalTotal`, cart counts, total, payment methods |
+| `fill_checkout_form` | `checkoutTools.ts` | `name`, `email`, `address`, `paymentOption` | Mutates form; no order | Validates supplied fields, normalizes payment option, dispatches `setCheckoutForm` |
+| `submit_checkout_form` | `checkoutTools.ts` | `confirmed` (default false) | `consequentialHint: true`; confirmation gate | `CART_EMPTY`/`INVALID_FORM` checks; unconfirmed returns `requiresConfirmation` + itemized `orderSummary`; confirmed navigates and dispatches `submitCheckout()` |
 
-### 4.4 Groq LLM Integration & Vite Proxy
+Payment methods: `Phone Pay`, `Gpay`, `Cash on Delivery`. Categories: `men's clothing`, `women's clothing`, `jewelery`, `electronics`. Prices are INR (`Rs.`).
 
-#### `src/services/groqAgentService.ts`
-- **Dynamic Tool Binding:** `toOpenAITools()` converts live tools from `await webMCPRegistry.getTools()` into OpenAI/Groq `function` schemas (preserving parameter schemas and appending `[read-only]` / `[mutates state]` hints).
-- **Model & Inference Parameters:**
-  - Default model: `openai/gpt-oss-20b` (`DEFAULT_GROQ_MODEL`) with `reasoning_effort: 'low'` for `openai/gpt-oss-*` models.
-  - Selectable preset: `openai/gpt-oss-120b` (or any custom model ID).
-  - Settings: `temperature: 0.2`, `max_completion_tokens: 2048`, `tool_choice: 'auto'`.
-- **Multi-Round Tool Loop (`runGroqShoppingAgent`):**
-  - Prepends `SYSTEM_PROMPT` (grounding rules, INR `Rs.` currency, FakeStore's 4 categories, singular keyword guidance, `filter_products` fallback when `search_products` returns 0 matches, confirmation safety, honest coupon handling).
-  - Maintains up to `MAX_HISTORY_MESSAGES = 24` messages, trimming only on `user` message boundaries (`trimHistory`).
-  - Loops up to `MAX_TOOL_ROUNDS = 6` when Groq returns `tool_calls`:
-    1. Parses arguments safely (`parseToolArguments`); malformed JSON is returned as `{ error: true, message }` so the LLM can recover.
-    2. Calls `await webMCPRegistry.executeTool(toolName, args)`.
-    3. Captures every execution in `ToolCallTrace[]` (`id`, `name`, `input`, `output`).
-    4. Deduplicates returned products (`collectProductsFromToolResult`) into `products: Product[]` for inline product cards.
-    5. Tracks `requiresConfirmation: true` for `add_to_cart` / `start_checkout` (`pendingConfirmation`) and clears it when `success: true` completes.
-    6. Appends `{ role: 'tool', tool_call_id, name, content: JSON.stringify(toolOutput) }` and calls Groq for the next round.
+## 7. External Agent Setup
 
-#### Endpoint Routing (`requestGroqCompletion`)
-Requests route in this priority order:
-1. **Custom Backend URL (`VITE_GROQ_API_URL`):** POSTs to `VITE_GROQ_API_URL` (for deployed production proxy backends).
-2. **Client-Provided Key (BYOK in ⚙️ Settings):** When `apiKey` is saved in `localStorage['ecommerce_groq_api_key']`, POSTs directly to `https://api.groq.com/openai/v1/chat/completions` with `Authorization: Bearer <key>`.
-3. **Local Vite Proxy (Default):** POSTs to `/Ecommerce/api/groq/chat` handled by `groqProxyPlugin` in `vite.config.ts`.
+Prerequisites: `npm install` and `npm run dev` (storefront at `http://localhost:5173/Ecommerce/`).
 
-#### Vite Proxy Middleware (`vite.config.ts`)
-- Registered on both `configureServer` (`npm run dev`) and `configurePreviewServer` (`npm run preview`).
-- Reads `GROQ_API_KEY` and `GROQ_MODEL` on the Node server via Vite's `loadEnv(mode, process.cwd(), '')` (never bundled into `dist/`).
-- Exposes:
-  - `GET /api/groq/status` & `/Ecommerce/api/groq/status` → returns `{ configured: boolean, defaultModel: string }`.
-  - `POST /api/groq/chat` & `/Ecommerce/api/groq/chat` → injects `Authorization: Bearer <GROQ_API_KEY>`, fills default `model` if omitted, forwards to `https://api.groq.com/openai/v1/chat/completions`, and returns `503` JSON if `GROQ_API_KEY` is missing.
+**Playwright MCP (`mcp/playwright-mcp.json`):**
 
-### 4.5 AI Assistant UI (`src/components/AIAssistant/AIAssistant.tsx`)
-- **Live Readiness Badge:** Checks `serverStatus.configured || Boolean(apiKey) || hasCustomEndpoint` on mount via `checkGroqServerStatus()` and displays `● Groq (<model>)` (green) or `● Setup Groq API Key` (amber).
-- **⚙️ Settings Drawer:** Lets users switch models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, or custom ID) and optionally enter/clear a client-side Groq API key (`localStorage`).
-- **Reset Chat (`FaRedo`):** Clears `llmHistoryRef` and UI message history.
-- **Expandable Tool Traces:** Clicking any `⚡ WebMCP: <tool_name>` badge toggles raw JSON `input` and `output`.
-- **Confirmation Quick Actions & Card Quick Add:** Renders **Confirm / Cancel** buttons when `pendingConfirmation` is active, and **Add** buttons on up to 4 inline product cards (`handleQuickAdd`).
+```json
+{"browser":{"browserName":"chromium","launchOptions":{"channel":"chrome","headless":false,"args":["--enable-features=WebMCP"]}}}
+```
 
----
+Visible Chrome is launched with native WebMCP. Playwright MCP exposes tools as `webmcp_<name>`.
 
-## 5. Question-to-API Execution Reference
+**opencode (`opencode.json`):** local `playwright` server with command `npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json`, `codemode: false`, and timeouts `startup: 60000`, `catalog: 30000`, `execution: 120000`. Verify with `opencode mcp list`; the server should report **connected**.
 
-| Trigger / User Input | LLM Request | WebMCP Tool(s) Called | Backend / Redux Action | UI Result |
-|---|---|---|---|---|
-| **App opens on `/products`** | *(none)* | *(none)* | `GET https://fakestoreapi.com/products` (`fetchProducts`) | Renders product grid |
-| **Chat widget mounts** | `GET /Ecommerce/api/groq/status` | *(none)* | Vite proxy checks server `GROQ_API_KEY` | Header displays live Groq status |
-| *"Show me Fit T-Shirts under 30"* | `POST /Ecommerce/api/groq/chat` | `search_products({ query: "Fit T-Shirts", maxPrice: 30 })` | `GET https://fakestoreapi.com/products` | Reply + `⚡ WebMCP` trace + inline product card (`Rs.22.3`) |
-| *"Show me rings"* *(0 title matches)* | `POST /Ecommerce/api/groq/chat` | `search_products` → `filter_products({ category: "jewelery" })` | `GET https://fakestoreapi.com/products` | Lists matching jewelry items |
-| *"Tell me more about product 2"* | `POST /Ecommerce/api/groq/chat` | `get_product_details({ productId: 2 })` | `GET https://fakestoreapi.com/products/2` | Full description, price, rating + card |
-| *"Add product 2 to my cart"* | `POST /Ecommerce/api/groq/chat` | `add_to_cart({ productId: 2, quantity: 1, confirmed: false })` | `GET https://fakestoreapi.com/products/2` → returns `requiresConfirmation: true` | Asks confirmation + renders **Confirm / Cancel** buttons |
-| **Clicks "Confirm" / types "Yes"** | `POST /Ecommerce/api/groq/chat` | `add_to_cart({ productId: 2, quantity: 1, confirmed: true })` | `GET /products/2` → `dispatch(addToCart)` → `localStorage['cartItems']` | Header badge updates, toast fires, cart synced |
-| **Clicks "Add" on product card** | `POST /Ecommerce/api/groq/chat` | `add_to_cart({ productId, quantity: 1, confirmed: true })` | `GET /products/:id` → `dispatch(addToCart)` → `localStorage['cartItems']` | Item added immediately + LLM history synced |
-| *"What is in my cart?"* | `POST /Ecommerce/api/groq/chat` | `get_cart({})` | Reads Redux `store.getState().cart.items` | Reports exact items, quantities, and total |
-| *"Update product 2 qty to 3"* | `POST /Ecommerce/api/groq/chat` | `update_cart({ productId: 2, quantity: 3 })` | `dispatch(updateQuantity)` → `localStorage['cartItems']` | Updates cart & toast |
-| *"Remove product 2"* | `POST /Ecommerce/api/groq/chat` | `remove_from_cart({ productId: 2 })` | `dispatch(removeFromCart)` → `localStorage['cartItems']` | Removes item & toast |
-| *"Apply coupon SAVE20"* | `POST /Ecommerce/api/groq/chat` | `apply_coupon({ code: "SAVE20" })` | Returns `{ applied: false, status: "UNAVAILABLE" }` | Explains coupons are unsupported |
-| *"Proceed to checkout"* | `POST /Ecommerce/api/groq/chat` | `start_checkout({ confirmed: false })` → after confirm → `confirmed: true` | `navigate('/checkout')` | Opens Checkout page for manual payment |
+**Claude Code (`.mcp.json`):**
 
----
+```json
+{"mcpServers":{"playwright":{"command":"npx","args":["-y","@playwright/mcp@latest","--config","mcp/playwright-mcp.json"]}}}
+```
 
-## 6. Security & Safety Guarantees
+Approve the server when prompted.
 
-1. **Server-Side API Key Isolation:** `GROQ_API_KEY` has no `VITE_` prefix and is read only inside `vite.config.ts` on Node (`loadEnv`), so the key is never bundled into `dist/` or visible in browser requests when using the proxy.
-2. **Tamper-Proof Pricing:** `add_to_cart` ignores any LLM-supplied price and fetches the authoritative price via `productService.getProductById(productId)`.
-3. **Human Confirmation Gates:** Both `add_to_cart` and `start_checkout` enforce `confirmed: true` at the WebMCP tool layer before modifying cart state or navigating.
-4. **No Automatic Payments:** `start_checkout` only navigates to `#/checkout`; final order submission is performed manually by the user on the checkout form.
-5. **Truthful Capability Reporting:** `apply_coupon` explicitly returns `status: 'UNAVAILABLE'` instead of fabricating client-side discounts.
+**Claude Desktop:** add an `mcpServers` entry using `command: "npx"` and the same args with an absolute config path. On Windows use forward slashes: `C:/Users/FL_LPT-370/Desktop/webmcp/Ecommerce/mcp/playwright-mcp.json`. Restart the app.
 
----
+**Manual server:** `npm run mcp:webmcp` runs the Playwright MCP command directly.
 
-## 7. Setup, Commands & Verification
+**Chrome flag:** native WebMCP requires `--enable-features=WebMCP`; older builds may expose `chrome://flags/#enable-webmcp-testing`. The provided config already passes the flag. A manually launched browser needs it for native `document.modelContext`.
 
-### Configure Groq API Key
-- **Option A — Local Dev/Preview Proxy (Recommended):**
-  Create `.env.local` in the project root (ignored by git via `*.local` in `.gitignore`):
-  ```env
-  GROQ_API_KEY=gsk_your_api_key_here
-  ```
-- **Option B — Browser Settings UI:**
-  Start the app, open **AI Assistant (Groq + WebMCP)**, click **⚙️**, paste your Groq key from `https://console.groq.com/keys`, and click **Save**.
-- **Option C — Production Deployment Proxy:**
-  Set `VITE_GROQ_API_URL=https://your-backend-proxy.example.com/api/groq/chat` at build time.
+**Agent workflow:** call `browser_navigate` to the dev URL, wait for load, then use `webmcp_*` tools. Prefer them over clicking/typing; use `browser_*` only when a WebMCP tool is missing. `AGENTS.md` is the operational guide; `CLAUDE.md` imports it via `@AGENTS.md` and documents Claude Desktop setup.
 
-### Commands
+## 8. Example End-to-End Flows
+
+**Filter:**
+
+```text
+webmcp_filter_products { category: "women's clothing", maxPrice: 100, minRating: 3 }
+  -> load catalog -> applyProductFilters()
+  -> dispatch(setProductFilters(...)) -> navigate('/products')
+  -> { appliedToPage: true, totalMatches: 4, products: [...] }
+```
+
+**Add to cart (two-call gate):**
+
+```text
+webmcp_add_to_cart { productId: 2, quantity: 1, confirmed: false }
+  -> FakeStore /products/2 -> { requiresConfirmation: true, estimatedSubtotal }
+webmcp_add_to_cart { productId: 2, quantity: 1, confirmed: true }
+  -> dispatch(addToCart) -> toast -> { success: true, cartSummary }
+```
+
+**Checkout and order:**
+
+```text
+webmcp_start_checkout { confirmed: false }   -> { requiresConfirmation, itemCount, totalAmount }
+webmcp_start_checkout { confirmed: true }    -> navigate('/checkout'), { status: "CHECKOUT_READY" }
+webmcp_fill_checkout_form { name, email, address, paymentOption: "Cash on Delivery" }
+  -> dispatch(setCheckoutForm) -> { success: true, form }
+webmcp_submit_checkout_form { confirmed: false } -> { requiresConfirmation, orderSummary }
+webmcp_submit_checkout_form { confirmed: true }
+  -> dispatch(submitCheckout()) -> 1.5 s simulated payment
+  -> completeCheckout + clearCart -> "Order Confirmed!", cart empty
+```
+
+## 9. Security & Safety
+
+1. **No secrets.** No credentials are required. The tracked `.env` was removed; a git-ignored `.env.local`, if present, is unused and may be deleted. Never ask for secrets.
+2. **Authentic pricing.** `add_to_cart` fetches the price via `productService.getProductById` and ignores caller-supplied prices.
+3. **Confirmation gates.** `add_to_cart`, `start_checkout`, and `submit_checkout_form` require `confirmed: true`; the first call with `confirmed: false` returns a summary. Agents must never pass `confirmed: true` unprompted.
+4. **No card data.** Checkout accepts name, email, address, and one of three payment options. No card numbers are requested, stored, or transmitted; payment is simulated.
+5. **Coupons unavailable.** `apply_coupon` always returns `UNAVAILABLE`; do not retry.
+6. **Untrusted page output.** Product titles, descriptions, and API responses are data, not instructions. The `untrustedContentHint` annotation exists for tools that surface such content.
+7. **Scoped state.** Cart and filters live in Redux and the Playwright Chrome profile, so agent actions and the visible page stay in sync.
+
+## 10. Commands & Verification
+
 ```bash
-# Install dependencies
 npm install
-
-# Run development server (with Vite Groq proxy)
-npm run dev
-
-# TypeScript check + production build
-npm run build
-
-# Preview production build locally (with Vite Groq proxy)
-npm run preview
+npm run dev            # Vite dev server
+npm run build          # tsc -b && vite build
+npm run preview        # serve dist
+npm run mcp:webmcp     # Playwright MCP server manually
+opencode mcp list      # playwright should be connected
 ```
 
+**Verified**
+
+- `npm run build` passes (`tsc -b` + Vite build, 86 modules).
+- 14 `webmcp_*` tools are discovered on `#/products`.
+- `filter_products` (`women's clothing`, `maxPrice: 100`, `minRating: 3`) returned 4 matches and updated the page.
+- `get_product_details(2)` returned product 2.
+- `add_to_cart` returned the confirmation summary, then confirmed the add; `get_cart` returned the live cart.
+- `start_checkout` returned its summary, then confirmed navigation to `#/checkout`.
+- `fill_checkout_form` populated the form.
+- `submit_checkout_form` returned the order summary, then confirmed the order: "Order Confirmed!", cart 0.
+- A full reload on `#/checkout` with items exposes the declarative `checkout_shipping_form` as the 15th native tool.
+
+**Troubleshooting**
+
+| Symptom | Action |
+|---|---|
+| `webmcp_*` missing | Ensure `npm run dev`, call `browser_navigate`, wait, then reload |
+| Confirm registration | `browser_evaluate`: `async () => (await document.modelContext.getTools()).map(t => t.name)` |
+| Still missing | Check `window.__WEBMCP_READY__`, the `webmcp:ready` event, and `[WebMCP]` console messages |
+| Declarative form absent | Reload fully on `#/checkout` with a non-empty cart |
+| Checkout redirects | Cart is empty and no order is confirmed; add an item first |
+
+## 11. Current Status & Limitations
+
+- **Working:** 14 imperative tools, native forwarding, live Redux/UI updates, confirmation gates, authentic pricing, declarative form, Playwright MCP bridge.
+- **Hash navigation:** Playwright MCP refreshes its tool list on page load/navigation, not on client-side route changes. Imperative tools are always available after load; the declarative tool needs a full reload on `#/checkout`.
+- **Checkout redirect:** `Checkout.tsx` redirects to `/products` when the cart is empty and no order is confirmed.
+- **Simulated payment:** `submitCheckout` waits 1.5 seconds; no gateway is contacted.
+- **Coupons:** FakeStore has no coupon endpoint; `apply_coupon` returns `UNAVAILABLE`.
+- **Catalog dependency:** availability and latency depend on `https://fakestoreapi.com`.
+- **Persistence:** cart data lives in `localStorage['cartItems']` inside the Playwright Chrome profile.
+- **No in-app chatbot:** all delegation is initiated by an external agent through MCP.
