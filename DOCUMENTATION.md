@@ -25,8 +25,11 @@ Interaction is performed by **external agents** — opencode, Claude Code, Claud
 
 ```text
 Ecommerce/
+├── .agents/                              # Antigravity plugin, MCP config, and skill
+│   ├── plugins/ecommerce-webmcp/         # Antigravity plugin manifest & mcp_config.json
+│   └── skills/ecommerce-webmcp/          # Antigravity ecommerce operation skill
 ├── .mcp.json, opencode.json              # Claude Code and opencode MCP configs
-├── AGENTS.md, CLAUDE.md                  # Agent operating guide / Claude Desktop setup
+├── AGENTS.md, CLAUDE.md, GEMINI.md       # Agent operating guides & rules
 ├── mcp/playwright-mcp.json               # Chrome launch options (WebMCP flag)
 ├── DOCUMENTATION.md, PROJECT_WORKFLOW.md
 ├── package.json, vite.config.ts, index.html
@@ -185,6 +188,14 @@ Prerequisites: `npm install` and `npm run dev` (storefront at `http://localhost:
 ```
 
 Visible Chrome is launched with native WebMCP. Playwright MCP exposes tools as `webmcp_<name>`.
+
+**Antigravity (`.agents/plugins/ecommerce-webmcp/` & `GEMINI.md`):**
+Antigravity automatically discovers:
+- Plugin manifest at `.agents/plugins/ecommerce-webmcp/plugin.json`
+- Playwright MCP configuration at `.agents/plugins/ecommerce-webmcp/mcp_config.json`
+- Custom skill at `.agents/skills/ecommerce-webmcp/SKILL.md`
+- Directory rules at `GEMINI.md` (and `AGENTS.md`)
+Antigravity connects to the `playwright` server and exposes `webmcp_*` tools to the agent session.
 
 **opencode (`opencode.json`):** local `playwright` server with command `npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json`, `codemode: false`, and timeouts `startup: 60000`, `catalog: 30000`, `execution: 120000`. Verify with `opencode mcp list`; the server should report **connected**.
 

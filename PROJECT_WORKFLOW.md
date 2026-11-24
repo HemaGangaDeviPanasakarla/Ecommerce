@@ -41,7 +41,7 @@ Each tool executes the same Redux actions and navigation calls used by the store
 | App state | `src/store.ts`, `src/features/cart`, `src/features/products`, `src/features/checkout` | Cart, catalog filters, checkout form, and order status |
 | Registry and hook | `src/webmcp/registry.ts`, `useWebMCP.ts`, `WebMCPManager.tsx`, `types.ts` | Validate, register, expose, forward, and clean up tools |
 | Tools | `src/webmcp/tools/productTools.ts`, `cartTools.ts`, `checkoutTools.ts` | JSON schemas and `execute()` functions that read/write Redux, navigate, and call FakeStore |
-| MCP bridge | `opencode.json`, `.mcp.json`, `mcp/playwright-mcp.json`, `AGENTS.md`, `CLAUDE.md` | Launch Playwright MCP, expose `webmcp_*` tools, define agent rules |
+| MCP bridge | `opencode.json`, `.mcp.json`, `.agents/`, `mcp/playwright-mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | Launch Playwright MCP, expose `webmcp_*` tools, define agent rules |
 | Backend | `https://fakestoreapi.com` | Catalog only; no cart, coupon, or payment endpoints |
 
 Categories: `men's clothing`, `women's clothing`, `jewelery`, `electronics`. Prices are INR (`Rs.`).
