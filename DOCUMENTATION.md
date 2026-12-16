@@ -31,6 +31,7 @@ Ecommerce/
 ├── .mcp.json, opencode.json              # Claude Code and opencode MCP configs
 ├── AGENTS.md, CLAUDE.md, GEMINI.md       # Agent operating guides & rules
 ├── mcp/playwright-mcp.json               # Chrome launch options (WebMCP flag)
+├── extension/                            # MV3 side-panel assistant (built-in AI, section 12)
 ├── DOCUMENTATION.md, PROJECT_WORKFLOW.md
 ├── package.json, vite.config.ts, index.html
 └── src/
@@ -45,7 +46,7 @@ Ecommerce/
         └── tools/{productTools.ts,cartTools.ts,checkoutTools.ts}
 ```
 
-There is no in-app conversational component and no service that calls a model provider. The only outbound network traffic is to FakeStore.
+There is no in-app conversational component and no service that calls a model provider. The only outbound network traffic is to FakeStore. The optional `extension/` side panel (section 12) is a separate browser extension that calls Chrome's on-device model locally and makes no network requests.
 
 ## 3. Architecture
 
@@ -301,3 +302,33 @@ opencode mcp list      # playwright should be connected
 - **Catalog dependency:** availability and latency depend on `https://fakestoreapi.com`.
 - **Persistence:** cart data lives in `localStorage['cartItems']` inside the Playwright Chrome profile.
 - **No in-app chatbot:** all delegation is initiated by an external agent through MCP.
+
+## 12. Browser Extension (On-Device Side Panel Agent)
+
+`extension/` is a separate Manifest V3 Chrome extension that turns the store's WebMCP tools into a chat assistant in the browser side panel. It uses Chrome's built-in on-device model (Prompt API) and needs no API keys or backend.
+
+```text
+extension/
+├── manifest.json      # MV3: sidePanel + tabs + scripting; Chrome >= 138
+├── background.js      # opens the side panel on toolbar-icon click
+├── sidepanel.html     # panel shell
+├── sidepanel.css      # panel styling (light and dark)
+├── sidepanel.js       # chat loop, tab tracking, confirmation state machine
+├── bridge.js          # store-tab discovery + MAIN-world WebMCP bridge
+├── agent.js           # prompts, JSON intent schema, argument filtering, compaction
+└── README.md          # install and troubleshooting
+```
+
+**Reaching WebMCP.** The panel finds the store tab (`localhost`, `127.0.0.1`, or `*.github.io` on `/Ecommerce/`) and injects short functions with `chrome.scripting.executeScript({ world: 'MAIN' })` to call `document.modelContext.getTools()` and `executeTool()`. Arguments and results cross the boundary as JSON, and only matching store tabs are scripted.
+
+**Conversation loop.** Each step asks the model for a JSON intent (`{tool, arguments, reply}`) constrained by a schema generated from the live tool list: the `tool` enum and argument names come from the registered WebMCP schemas. The panel runs one tool at a time (at most six steps), compacts each observation (drops images, caps strings/arrays) before feeding it back, and renders collapsible traces.
+
+**Confirmation.** The model never supplies `confirmed`. For `add_to_cart`, `start_checkout`, and `submit_checkout_form`, the panel first executes with `confirmed: false`, shows the returned summary in a Confirm/Cancel bar, and sends `confirmed: true` only from the Confirm button, a typed affirmation matching the pending action, or an explicit "yes"; Cancel/Esc/"no" clears it.
+
+**Install**
+
+1. `npm run dev` and open `http://localhost:5173/Ecommerce/`.
+2. `chrome://extensions` → enable Developer mode → Load unpacked → select `extension/`.
+3. Click the toolbar icon to open the side panel. The first use may download the on-device model (Chrome 138+).
+
+**Verification.** `node --check` passes for the extension scripts and `manifest.json` parses; `npm run build` still passes. Runtime behavior depends on a supported Chrome desktop with the built-in model, which is not exercised by the project's automated checks.
