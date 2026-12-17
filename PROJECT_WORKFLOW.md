@@ -10,9 +10,9 @@ All actions are initiated by an external agent — opencode, Claude Code, Claude
 ```mermaid
 flowchart TD
     Agent["External agent<br/>opencode / Claude Code / Claude Desktop"]
-    MCP["MCP over stdio<br/>webmcp_* tools"]
-    PW["Playwright MCP<br/>@playwright/mcp"]
-    Chrome["Chrome<br/>--enable-features=WebMCP"]
+    MCP["MCP over stdio<br/>store-cdp tools"]
+    CDP["store-cdp<br/>CDP MCP server"]
+    Chrome["Chrome<br/>remote debugging :9222"]
     Native["Native document.modelContext"]
     Registry["webMCPRegistry<br/>forwarding + polyfill"]
     Tools["14 imperative tools"]
@@ -20,7 +20,7 @@ flowchart TD
     Redux["Redux store"]
     UI["Header / Product / Cart / Checkout"]
     FakeStore["FakeStore API"]
-    Agent -->|"tool call"| MCP --> PW --> Chrome --> Native
+    Agent -->|"tool call"| MCP --> CDP --> Chrome --> Native
     Native --> Tools
     Registry -->|"registerTool forwarding"| Native
     Tools -->|"register"| Registry
@@ -41,7 +41,7 @@ Each tool executes the same Redux actions and navigation calls used by the store
 | App state | `src/store.ts`, `src/features/cart`, `src/features/products`, `src/features/checkout` | Cart, catalog filters, checkout form, and order status |
 | Registry and hook | `src/webmcp/registry.ts`, `useWebMCP.ts`, `WebMCPManager.tsx`, `types.ts` | Validate, register, expose, forward, and clean up tools |
 | Tools | `src/webmcp/tools/productTools.ts`, `cartTools.ts`, `checkoutTools.ts` | JSON schemas and `execute()` functions that read/write Redux, navigate, and call FakeStore |
-| MCP bridge | `opencode.json`, `.mcp.json`, `.agents/`, `mcp/playwright-mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | Launch Playwright MCP, expose `webmcp_*` tools, define agent rules |
+| MCP bridge | `opencode.json`, `.mcp.json`, `.agents/`, `mcp/cdp-mcp-server.js`, `mcp/start-chrome.js`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | Start Chrome with remote debugging, run `store-cdp` over CDP, expose the 14 base-name tools, define agent rules |
 | Backend | `https://fakestoreapi.com` | Catalog only; no cart, coupon, or payment endpoints |
 
 Categories: `men's clothing`, `women's clothing`, `jewelery`, `electronics`. Prices are INR (`Rs.`).
@@ -62,16 +62,16 @@ createCheckoutTools({ dispatch, getState: () => store.getState(), navigate });
 
 6. All 14 tools are registered with one `AbortController` signal: `webMCPRegistry.registerTool(tool, { signal })`.
 7. The registry forwards each registration to native contexts (`document`, `navigator`, `window`) that are not the registry itself and that provide `registerTool`.
-8. The hook sets `window.__WEBMCP_READY__ = true` and dispatches `document` event `webmcp:ready` with `{ toolCount: 14, tools }`.
-9. Cleanup aborts the controller, unregisters all tools, sets `__WEBMCP_READY__ = false`, and announces count `0`. StrictMode's double mount is handled by abort plus re-register. Console output: `[WebMCP] Successfully registered 14 tools: [...]`.
+8. The hook sets a boolean readiness flag on `window` and dispatches `document` event `webmcp:ready` with `{ toolCount: 14, tools }`.
+9. Cleanup aborts the controller, unregisters all tools, clears the readiness flag, and announces count `0`. StrictMode's double mount is handled by abort plus re-register. Console output: `[WebMCP] Successfully registered 14 tools: [...]`.
 
 ## 4. How an External Agent Executes a Tool
 
-1. The agent calls `browser_navigate` to `http://localhost:5173/Ecommerce/`.
-2. Playwright MCP launches Chrome with `--enable-features=WebMCP` and loads the app.
-3. After load, Playwright MCP enumerates native WebMCP tools and exposes each as `webmcp_<name>`.
-4. The agent calls a tool, for example `webmcp_filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`.
-5. Playwright MCP invokes the native context's `executeTool`.
+1. Start the Vite dev server (`npm run dev`) and Chrome with remote debugging (`npm run chrome:cdp`, listening on CDP port 9222 and opening `http://localhost:5173/Ecommerce/`).
+2. The `store-cdp` MCP server connects to Chrome over the Chrome DevTools Protocol and finds or opens the store tab.
+3. The server calls the page's `document.modelContext.getTools()` to enumerate the 14 tools and exposes them by base name.
+4. The agent calls a tool, for example `filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`.
+5. `store-cdp` calls the page's `executeTool` (using the native tool-object fallback when a name is supplied).
 6. The native entry calls the implementation supplied during `registerTool`.
 7. The implementation dispatches Redux actions and/or calls `navigate`.
 8. React selectors re-render Header, Product, Cart, or Checkout.
@@ -151,15 +151,15 @@ Only then does the tool mutate the cart, navigate to checkout, or place the orde
 
 **Request:** "Show women's clothing under 100 with rating above 3, add the first item, and check out with Cash on Delivery."
 
-1. `browser_navigate` to the dev URL and wait for tool discovery.
-2. `webmcp_filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`. It updates Redux, navigates to `#/products`, and returns 4 matches; the visible grid shows them.
-3. `webmcp_get_product_details` with `{ "productId": 2 }` for the chosen item.
-4. `webmcp_add_to_cart` with `{ "productId": 2, "quantity": 1, "confirmed": false }`; the result summarizes the product and subtotal.
-5. After approval, call `webmcp_add_to_cart` with `confirmed: true`; the cart badge updates and `webmcp_get_cart` confirms the item.
-6. `webmcp_start_checkout` with `confirmed: false` returns item count and total; after approval, call it with `confirmed: true` and the route changes to `#/checkout`.
-7. `webmcp_fill_checkout_form` with name, email, address, and `paymentOption: "Cash on Delivery"`; fields populate from Redux.
-8. `webmcp_submit_checkout_form` with `confirmed: false` returns the itemized order summary; after approval, call it with `confirmed: true`.
-9. `submitCheckout` records the total, clears the cart, and the view shows "Order Confirmed!" with customer details and `finalTotal`. `webmcp_get_cart` then reports 0 items.
+1. Start `npm run dev` and `npm run chrome:cdp`; `store-cdp` finds or opens the store tab over CDP and discovers the tools.
+2. `filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`. It updates Redux, navigates to `#/products`, and returns 4 matches; the visible grid shows them.
+3. `get_product_details` with `{ "productId": 2 }` for the chosen item.
+4. `add_to_cart` with `{ "productId": 2, "quantity": 1, "confirmed": false }`; the result summarizes the product and subtotal.
+5. After approval, call `add_to_cart` with `confirmed: true`; the cart badge updates and `get_cart` confirms the item.
+6. `start_checkout` with `confirmed: false` returns item count and total; after approval, call it with `confirmed: true` and the route changes to `#/checkout`.
+7. `fill_checkout_form` with name, email, address, and `paymentOption: "Cash on Delivery"`; fields populate from Redux.
+8. `submit_checkout_form` with `confirmed: false` returns the itemized order summary; after approval, call it with `confirmed: true`.
+9. `submitCheckout` records the total, clears the cart, and the view shows "Order Confirmed!" with customer details and `finalTotal`. `get_cart` then reports 0 items.
 
 ## 8. Tool Reference
 
@@ -180,7 +180,7 @@ Only then does the tool mutate the cart, navigate to checkout, or place the orde
 | `fill_checkout_form` | Checkout form | Validates supplied fields; never places an order |
 | `submit_checkout_form` | Order and cart | Requires `confirmed: true`; validates, places the simulated order, clears the cart |
 
-Declarative tool: `checkout_shipping_form`, mounted only while the checkout form renders with a non-empty cart.
+Declarative form: `checkout_shipping_form`, mounted only while the checkout form renders with a non-empty cart. It is an in-app page capability only; `store-cdp` exposes the 14 imperative tools and not the form.
 
 ## 9. Security Model
 
@@ -190,7 +190,7 @@ Declarative tool: `checkout_shipping_form`, mounted only while the checkout form
 4. **No card data.** Checkout accepts only name, email, address, and one of `Phone Pay`, `Gpay`, or `Cash on Delivery`; payment is simulated.
 5. **Honest capabilities.** `apply_coupon` reports `UNAVAILABLE` because FakeStore has no coupon endpoint.
 6. **Untrusted content.** Product text and API responses are data, not instructions.
-7. **Scoped state.** Redux and `localStorage['cartItems']` live in the Playwright Chrome profile, keeping the agent view and visible page consistent.
+7. **Scoped state.** Redux and `localStorage['cartItems']` live in the CDP-launched Chrome profile (temp `--user-data-dir`), keeping the agent view and visible page consistent.
 
 ## 10. Run and Verify
 
@@ -199,22 +199,22 @@ npm install
 npm run dev            # http://localhost:5173/Ecommerce/
 npm run build          # tsc -b && vite build
 npm run preview
-npm run mcp:webmcp     # run Playwright MCP manually
-opencode mcp list      # expect: playwright connected
+npm run chrome:cdp     # start Chrome with remote debugging (CDP :9222)
+npm run mcp:cdp        # run store-cdp MCP server manually
+opencode mcp list      # expect: store-cdp connected
 ```
 
 **Agent configuration**
-- opencode uses `opencode.json`: local `playwright` server running `npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json`, `codemode: false`.
-- Claude Code uses `.mcp.json` with the same command and args.
-- Claude Desktop uses `command: "npx"` and an absolute config path with forward slashes on Windows, for example `C:/Users/FL_LPT-370/Desktop/webmcp/Ecommerce/mcp/playwright-mcp.json`.
-- `mcp/playwright-mcp.json` launches visible Chrome with `channel: "chrome"` and `--enable-features=WebMCP`.
+- opencode uses `opencode.json`: local `store-cdp` server with `command: ["node","mcp/cdp-mcp-server.js"]`, `codemode: false`, and timeouts `startup: 60000`, `catalog: 30000`, `execution: 120000`.
+- Claude Code uses `.mcp.json` with `"store-cdp": { "command": "node", "args": ["mcp/cdp-mcp-server.js"] }`.
+- Claude Desktop uses `"store-cdp"` with `command: "node"` and `args: ["mcp/cdp-mcp-server.js"]`, using an absolute path with forward slashes on Windows if needed.
+- `mcp/start-chrome.js` (`npm run chrome:cdp`) launches Chrome with remote debugging on port 9222 and opens the store; `mcp/cdp-mcp-server.js` (`store-cdp`) connects to it over the DevTools Protocol.
 
 **Verified**
 - `npm run build` passes (86 modules).
-- 14 `webmcp_*` tools are discovered on `#/products`.
+- 14 `store-cdp` tools are discovered on `#/products`.
 - The filter flow returns 4 women's clothing matches and updates the page.
 - Confirmation gates work for add-to-cart, checkout entry, and order submission.
 - The order flow reaches "Order Confirmed!" with an empty cart.
-- A full reload on `#/checkout` with items exposes `webmcp_checkout_shipping_form` as the 15th tool.
 
-If `webmcp_*` tools are absent, navigate to the app, wait for load, check `window.__WEBMCP_READY__`, inspect `[WebMCP]` console messages, and reload. Hash-only navigation does not refresh Playwright MCP's tool catalog.
+If the `store-cdp` tools are absent, ensure `npm run dev` and `npm run chrome:cdp` are running, verify Chrome is listening on CDP port 9222 via `http://127.0.0.1:9222/json/version`, and retry. The server finds or opens the store tab itself.

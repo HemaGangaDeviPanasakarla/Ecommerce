@@ -1,5 +1,5 @@
 {
   "name": "ecommerce-webmcp",
-  "description": "Antigravity plugin integrating Our Styles e-commerce storefront with Playwright MCP and WebMCP browser tools.",
+  "description": "Antigravity plugin integrating the Our Styles e-commerce storefront with a custom Chrome DevTools Protocol (CDP) MCP server and WebMCP browser tools.",
   "version": "1.0.0"
 }

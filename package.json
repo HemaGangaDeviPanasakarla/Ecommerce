@@ -8,8 +8,9 @@
   "dev": "vite",
   "build": "tsc -b && vite build",
   "preview": "vite preview",
-  "mcp:webmcp": "npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json",
-  "predeploy": "npm run build",
+    "mcp:cdp": "node mcp/cdp-mcp-server.js",
+    "chrome:cdp": "node mcp/start-chrome.js",
+    "predeploy": "npm run build",
   "deploy": "gh-pages -d dist"
 },
 

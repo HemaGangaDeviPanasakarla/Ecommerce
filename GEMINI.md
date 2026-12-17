@@ -10,47 +10,51 @@ Routes:
 - `#/products`
 - `#/checkout`
 
-Make sure the dev server is running before attempting browser navigation:
+Make sure the dev server is running before attempting actions:
 ```bash
 npm run dev
 ```
 
 The application registers 14 imperative WebMCP tools on `document.modelContext` and 1 declarative checkout form (`checkout_shipping_form`).
 
-## Playwright MCP & Antigravity
+## CDP MCP & Antigravity
 
-Antigravity uses the Playwright MCP server configured in `.agents/plugins/ecommerce-webmcp/mcp_config.json`.
-The server starts Chrome with `--enable-features=WebMCP` and auto-collects the store's WebMCP tools under the `webmcp_<name>` prefix:
+Antigravity uses the `store-cdp` MCP server configured in `.agents/plugins/ecommerce-webmcp/mcp_config.json`, which runs `node mcp/cdp-mcp-server.js`.
 
-- `webmcp_filter_products`
-- `webmcp_set_product_filters`
-- `webmcp_search_products`
-- `webmcp_get_product_filters`
-- `webmcp_get_product_details`
-- `webmcp_get_cart`
-- `webmcp_add_to_cart`
-- `webmcp_update_cart`
-- `webmcp_remove_from_cart`
-- `webmcp_apply_coupon`
-- `webmcp_start_checkout`
-- `webmcp_get_checkout_form`
-- `webmcp_fill_checkout_form`
-- `webmcp_submit_checkout_form`
+Prerequisites:
+- Start the dev server: `npm run dev`.
+- Start Chrome with remote debugging via `npm run chrome:cdp` (launcher `mcp/start-chrome.js`). It opens `http://localhost:5173/Ecommerce/` and listens on CDP port 9222.
+
+The `store-cdp` server finds or opens the store tab itself — there is no navigation step. It exposes the 14 imperative tools (a client may show a server prefix on the names; the base names are):
+
+- `filter_products`
+- `set_product_filters`
+- `search_products`
+- `get_product_filters`
+- `get_product_details`
+- `get_cart`
+- `add_to_cart`
+- `update_cart`
+- `remove_from_cart`
+- `apply_coupon`
+- `start_checkout`
+- `get_checkout_form`
+- `fill_checkout_form`
+- `submit_checkout_form`
 
 ## Workflow
 
-1. Navigate to `http://localhost:5173/Ecommerce/`.
-2. Wait for the page to load (WebMCP tools register after load).
-3. Call `webmcp_*` tools to perform operations.
+1. Ensure `npm run dev` and `npm run chrome:cdp` are running.
+2. Call the `store-cdp` tools by base name to perform operations.
 
-**Rule:** Always prefer `webmcp_*` tools over clicking and typing into the DOM. Only use raw browser clicking/typing if a WebMCP tool is unavailable.
+**Rule:** Always prefer the `store-cdp` tools over clicking and typing into the DOM. Only use raw browser clicking/typing if a tool is unavailable.
 
 ## Two-Phase Confirmation Rules
 
 The following tools perform consequential actions and **must follow the two-phase confirmation protocol**:
-- `webmcp_add_to_cart`
-- `webmcp_start_checkout`
-- `webmcp_submit_checkout_form`
+- `add_to_cart`
+- `start_checkout`
+- `submit_checkout_form`
 
 ### Protocol:
 1. First call with `confirmed: false` (or omitted). Show the returned summary to the user and request explicit confirmation.
@@ -65,21 +69,21 @@ The following tools perform consequential actions and **must follow the two-phas
 ## Checkout Guidelines
 
 - Required fields: `name`, `email`, `address`, `paymentOption` (`Phone Pay`, `Gpay`, or `Cash on Delivery`).
-- Step 1: Use `webmcp_fill_checkout_form` to fill the inputs.
-- Step 2: Use `webmcp_submit_checkout_form` with the two-phase confirmation protocol.
+- Step 1: Use `fill_checkout_form` to fill the inputs.
+- Step 2: Use `submit_checkout_form` with the two-phase confirmation protocol.
+
+The declarative `checkout_shipping_form` exists in the app but is NOT exposed by `store-cdp`; use `fill_checkout_form` / `submit_checkout_form`.
 
 ## Coupons
 
-- `webmcp_apply_coupon` always returns `UNAVAILABLE`.
+- `apply_coupon` always returns `UNAVAILABLE`.
 - Inform the user that discount coupons are not supported by the external store API; do not retry.
 
 ## Diagnostic Fallback
 
-If `webmcp_*` tools are not detected, evaluate the following in the page:
-```javascript
-async () => {
-  const tools = await document.modelContext.getTools();
-  return tools.map(t => t.name);
-}
-```
-Reload `http://localhost:5173/Ecommerce/` if needed.
+If the `store-cdp` tools are not detected:
+1. Ensure `npm run dev` and `npm run chrome:cdp` are running.
+2. Check `http://127.0.0.1:9222/json/version` responds.
+3. Retry the tool call.
+
+Do not tell users to enable Chrome flags manually — the launcher already starts Chrome with remote debugging.

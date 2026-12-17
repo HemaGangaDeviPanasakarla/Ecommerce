@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "playwright": {
-      "command": "npx",
-      "args": ["-y", "@playwright/mcp@latest", "--config", "mcp/playwright-mcp.json"]
+    "store-cdp": {
+      "command": "node",
+      "args": ["mcp/cdp-mcp-server.js"]
     }
   }
 }

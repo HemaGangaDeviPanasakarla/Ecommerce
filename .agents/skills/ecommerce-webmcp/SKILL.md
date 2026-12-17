@@ -5,7 +5,7 @@ description: Operate the "Our Styles" React WebMCP ecommerce storefront. Use thi
 
 # E-Commerce WebMCP Operation Skill
 
-This skill guides the Antigravity agent in driving the **Our Styles** storefront using WebMCP tools exposed through the Playwright MCP bridge.
+ This skill guides the Antigravity agent in driving the **Our Styles** storefront using WebMCP tools exposed through the custom CDP MCP server (`store-cdp`).
 
 ## 1. Prerequisites & Startup
 
@@ -13,24 +13,27 @@ This skill guides the Antigravity agent in driving the **Our Styles** storefront
    ```bash
    npm run dev
    ```
-2. The Playwright MCP server is configured in `.agents/plugins/ecommerce-webmcp/mcp_config.json` and launches Chrome with `--enable-features=WebMCP`.
+2. Start Chrome with remote debugging:
+   ```bash
+   npm run chrome:cdp
+   ```
+   The launcher (`mcp/start-chrome.js`) opens `http://localhost:5173/Ecommerce/` and listens on CDP port 9222.
+3. The CDP MCP server `store-cdp` is configured in `.agents/plugins/ecommerce-webmcp/mcp_config.json` and starts `node mcp/cdp-mcp-server.js`. It connects to Chrome over the Chrome DevTools Protocol and finds or opens the store tab.
 
 ## 2. Standard Workflow
 
-1. **Navigate to App:**
-   Call `browser_navigate` (or use Playwright MCP navigate) to `http://localhost:5173/Ecommerce/`.
-2. **Wait for Load:**
-   The WebMCP tools are registered on `document.modelContext` once the page initializes.
-3. **Use WebMCP Tools:**
-   The tools will be exposed with prefix `webmcp_<name>`.
-   Always prefer `webmcp_*` tools over clicking or typing into DOM elements. Only fall back to generic browser actions if a WebMCP tool is missing.
+1. **Ensure Startup:**
+   Run `npm run dev` and `npm run chrome:cdp`. The `store-cdp` server finds or opens the store tab itself — no navigation call is needed.
+2. **Use WebMCP Tools:**
+   The tools are exposed by their base names (for example `filter_products`, `add_to_cart`).
+   Always prefer these WebMCP tools over clicking or typing into DOM elements.
 
 ## 3. Two-Phase Confirmation Gate (Mandatory)
 
 The following three tools have significant side effects and **strictly require user confirmation**:
-- `webmcp_add_to_cart`
-- `webmcp_start_checkout`
-- `webmcp_submit_checkout_form`
+- `add_to_cart`
+- `start_checkout`
+- `submit_checkout_form`
 
 ### Rules:
 1. **First Call:** Always call with `confirmed: false` (or omit `confirmed`).
@@ -42,32 +45,27 @@ The following three tools have significant side effects and **strictly require u
 
 - **Categories:** `men's clothing`, `women's clothing`, `jewelery`, `electronics`
 - **Currency:** Indian Rupee (`Rs.` / INR)
-- **Authentic Pricing:** `webmcp_add_to_cart` automatically fetches the official price from FakeStore; caller-supplied prices are ignored.
+- **Authentic Pricing:** `add_to_cart` automatically fetches the official price from FakeStore; caller-supplied prices are ignored.
 
 ## 5. Checkout Process
 
 - **Required Fields:** `name`, `email`, `address`, `paymentOption`
 - **Supported Payment Options:** `Phone Pay`, `Gpay`, `Cash on Delivery`
 - **Flow:**
-  1. `webmcp_start_checkout` (two-phase confirmation) -> navigates to `#/checkout`
-  2. `webmcp_fill_checkout_form` -> populates recipient information
-  3. `webmcp_submit_checkout_form` (two-phase confirmation) -> completes simulated order
+  1. `start_checkout` (two-phase confirmation) -> navigates to `#/checkout`
+  2. `fill_checkout_form` -> populates recipient information
+  3. `submit_checkout_form` (two-phase confirmation) -> completes simulated order
 
 ## 6. Promotions & Coupons
 
 - FakeStore does not provide a coupon or promotion API.
-- `webmcp_apply_coupon` always returns `status: "UNAVAILABLE"`.
+- `apply_coupon` always returns `status: "UNAVAILABLE"`.
 - When asked to apply a coupon, inform the shopper directly that coupons are unavailable. Do not retry or guess codes.
 
 ## 7. Diagnostics & Fallback
 
-If `webmcp_*` tools do not appear in the active MCP toolset:
-1. Ensure the dev server is active and accessible at `http://localhost:5173/Ecommerce/`.
-2. Check tool registration via `browser_evaluate`:
-   ```javascript
-   async () => {
-     const tools = await document.modelContext.getTools();
-     return tools.map(t => t.name);
-   }
-   ```
-3. Inspect `window.__WEBMCP_READY__` or listen for the `webmcp:ready` event.
+If the `store-cdp` tools do not appear in the active MCP toolset:
+1. Ensure the dev server is running on `http://localhost:5173/Ecommerce/` (`npm run dev`).
+2. Ensure Chrome with remote debugging is running (`npm run chrome:cdp`).
+3. Verify the CDP endpoint at `http://127.0.0.1:9222/json/version` responds.
+4. Retry the tool call.
