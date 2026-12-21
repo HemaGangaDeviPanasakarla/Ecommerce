@@ -1,12 +1,12 @@
 # E-Commerce Storefront with WebMCP — Technical Documentation
 
-> **Purpose:** technical reference for the "Our Styles" storefront, its WebMCP layer, the 14 imperative tools, the declarative checkout form, and the Playwright MCP bridge used by external agents.
+> **Purpose:** technical reference for the "Our Styles" storefront, its WebMCP layer, the 14 imperative tools, the declarative checkout form, and the on-device Chrome extension (`extension/`).
 
-Interaction is performed by **external agents** — opencode, Claude Code, Claude Desktop, or any MCP client — through WebMCP tools exposed by the store. **There is no in-app chatbot** and no conversational UI inside the storefront.
+Interaction can be performed directly by a human shopper or through the Chrome side-panel extension (`extension/`) using the WebMCP tools exposed by the store. **There is no in-app chatbot** inside the React storefront itself.
 
 ## 1. Overview & Tech Stack
 
-**Our Styles** is a React + TypeScript storefront. It renders products from FakeStore and exposes browser-side WebMCP tools. A Playwright MCP server launches Chrome with native WebMCP enabled, discovers the store's tools, and presents them to the external agent as `webmcp_<name>` tools.
+**Our Styles** is a React + TypeScript storefront. It renders products from FakeStore and exposes browser-side WebMCP tools on `document.modelContext`, which can be invoked by Chrome's native WebMCP context or the included MV3 Chrome extension (`extension/`).
 
 | Layer | Technology | Version / Source |
 |---|---|---|
@@ -17,7 +17,7 @@ Interaction is performed by **external agents** — opencode, Claude Code, Claud
 | Notifications/icons | React Toastify, React Icons, FontAwesome | `react-toastify` `^11.0.5`, `react-icons` `^5.5.0` |
 | Catalog | FakeStore REST API | `https://fakestoreapi.com` |
 | Tool protocol | WebMCP (`document.modelContext`) | 14 imperative tools + 1 declarative form |
-| Agent bridge | Playwright MCP | `@playwright/mcp` via `mcp/playwright-mcp.json` |
+| Browser assistant | Chrome Extension (`extension/`) | MV3 side-panel using Chrome Prompt API (Chrome 138+) |
 
 **Base path:** `/Ecommerce/`. **Dev URL:** `http://localhost:5173/Ecommerce/`. **Routes:** `#/home`, `#/products`, `#/checkout`.
 
@@ -25,13 +25,7 @@ Interaction is performed by **external agents** — opencode, Claude Code, Claud
 
 ```text
 Ecommerce/
-├── .agents/                              # Antigravity plugin, MCP config, and skill
-│   ├── plugins/ecommerce-webmcp/         # Antigravity plugin manifest & mcp_config.json
-│   └── skills/ecommerce-webmcp/          # Antigravity ecommerce operation skill
-├── .mcp.json, opencode.json              # Claude Code and opencode MCP configs
-├── AGENTS.md, CLAUDE.md, GEMINI.md       # Agent operating guides & rules
-├── mcp/playwright-mcp.json               # Chrome launch options (WebMCP flag)
-├── extension/                            # MV3 side-panel assistant (built-in AI, section 12)
+├── extension/                            # MV3 side-panel assistant (built-in AI, section 11)
 ├── DOCUMENTATION.md, PROJECT_WORKFLOW.md
 ├── package.json, vite.config.ts, index.html
 └── src/
@@ -46,17 +40,14 @@ Ecommerce/
         └── tools/{productTools.ts,cartTools.ts,checkoutTools.ts}
 ```
 
-There is no in-app conversational component and no service that calls a model provider. The only outbound network traffic is to FakeStore. The optional `extension/` side panel (section 12) is a separate browser extension that calls Chrome's on-device model locally and makes no network requests.
+There is no in-app conversational component and no service that calls a model provider. The only outbound network traffic is to FakeStore. The `extension/` side panel (section 11) is a separate browser extension that calls Chrome's on-device model locally and makes no network requests.
 
 ## 3. Architecture
 
 ```mermaid
 flowchart TD
-    Agent["External agent<br/>opencode / Claude Code / Claude Desktop / MCP client"]
-    MCP["MCP over stdio<br/>webmcp_* tools"]
-    PW["Playwright MCP"]
-    Chrome["Chrome<br/>--enable-features=WebMCP"]
-    Native["Native document.modelContext"]
+    Ext["Chrome Extension (extension/)<br/>On-device Prompt API"]
+    Chrome["Chrome<br/>document.modelContext"]
     Reg["webMCPRegistry<br/>forwarding + polyfill"]
     Tools["14 imperative tools"]
     Form["Declarative form<br/>checkout_shipping_form"]
@@ -64,16 +55,16 @@ flowchart TD
     UI["Header / Product / Cart / Checkout"]
     FakeStore["FakeStore API<br/>/products, /products/:id"]
 
-    Agent -->|"tool call"| MCP --> PW --> Chrome --> Native
-    Native -->|"execute"| Tools
-    Reg -->|"registerTool forwarding"| Native
+    Ext -->|"chrome.scripting (MAIN)"| Chrome
+    Chrome -->|"execute"| Tools
+    Reg -->|"registerTool forwarding"| Chrome
     Tools -->|"register"| Reg
     Chrome -->|"discovery"| Form
     Tools -->|"dispatch + navigate"| Redux
     Form -->|"field values"| Redux
     Redux -->|"selectors"| UI
     Tools -->|"HTTP"| FakeStore
-    Native -->|"JSON result"| Agent
+    Chrome -->|"JSON result"| Ext
 ```
 
 The agent never manipulates Redux or the DOM directly. It invokes a discovered tool; the tool implementation performs the state change and returns JSON.
@@ -154,7 +145,6 @@ Exact attribute names: `toolname`, `tooldescription`, `toolparamdescription`. JS
 - The form exists only on `#/checkout` with at least one cart item and no confirmed order.
 - With an empty cart and no confirmed order, `Checkout.tsx` redirects to `/products`, so the form and tool disappear.
 - After confirmation the confirmation view replaces the form, so the tool unmounts.
-- Playwright MCP refreshes its dynamic catalog on page load/navigation, not on hash changes. A full reload on `#/checkout` with items is needed to discover `webmcp_checkout_shipping_form` as the 15th tool.
 - The 14 imperative tools remain available after any page load and are preferred.
 
 ## 6. Imperative Tool Reference (14 Tools)
@@ -178,50 +168,12 @@ Exact attribute names: `toolname`, `tooldescription`, `toolparamdescription`. JS
 
 Payment methods: `Phone Pay`, `Gpay`, `Cash on Delivery`. Categories: `men's clothing`, `women's clothing`, `jewelery`, `electronics`. Prices are INR (`Rs.`).
 
-## 7. External Agent Setup
-
-Prerequisites: `npm install` and `npm run dev` (storefront at `http://localhost:5173/Ecommerce/`).
-
-**Playwright MCP (`mcp/playwright-mcp.json`):**
-
-```json
-{"browser":{"browserName":"chromium","launchOptions":{"channel":"chrome","headless":false,"args":["--enable-features=WebMCP"]}}}
-```
-
-Visible Chrome is launched with native WebMCP. Playwright MCP exposes tools as `webmcp_<name>`.
-
-**Antigravity (`.agents/plugins/ecommerce-webmcp/` & `GEMINI.md`):**
-Antigravity automatically discovers:
-- Plugin manifest at `.agents/plugins/ecommerce-webmcp/plugin.json`
-- Playwright MCP configuration at `.agents/plugins/ecommerce-webmcp/mcp_config.json`
-- Custom skill at `.agents/skills/ecommerce-webmcp/SKILL.md`
-- Directory rules at `GEMINI.md` (and `AGENTS.md`)
-Antigravity connects to the `playwright` server and exposes `webmcp_*` tools to the agent session.
-
-**opencode (`opencode.json`):** local `playwright` server with command `npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json`, `codemode: false`, and timeouts `startup: 60000`, `catalog: 30000`, `execution: 120000`. Verify with `opencode mcp list`; the server should report **connected**.
-
-**Claude Code (`.mcp.json`):**
-
-```json
-{"mcpServers":{"playwright":{"command":"npx","args":["-y","@playwright/mcp@latest","--config","mcp/playwright-mcp.json"]}}}
-```
-
-Approve the server when prompted.
-
-**Claude Desktop:** add an `mcpServers` entry using `command: "npx"` and the same args with an absolute config path. On Windows use forward slashes: `C:/Users/FL_LPT-370/Desktop/webmcp/Ecommerce/mcp/playwright-mcp.json`. Restart the app.
-
-**Manual server:** `npm run mcp:webmcp` runs the Playwright MCP command directly.
-
-**Chrome flag:** native WebMCP requires `--enable-features=WebMCP`; older builds may expose `chrome://flags/#enable-webmcp-testing`. The provided config already passes the flag. A manually launched browser needs it for native `document.modelContext`.
-
-**Agent workflow:** call `browser_navigate` to the dev URL, wait for load, then use `webmcp_*` tools. Prefer them over clicking/typing; use `browser_*` only when a WebMCP tool is missing. `AGENTS.md` is the operational guide; `CLAUDE.md` imports it via `@AGENTS.md` and documents Claude Desktop setup.
-
-## 8. Example End-to-End Flows
+## 7. Example End-to-End Flows
 
 **Filter:**
 
 ```text
-webmcp_filter_products { category: "women's clothing", maxPrice: 100, minRating: 3 }
+filter_products { category: "women's clothing", maxPrice: 100, minRating: 3 }
   -> load catalog -> applyProductFilters()
   -> dispatch(setProductFilters(...)) -> navigate('/products')
   -> { appliedToPage: true, totalMatches: 4, products: [...] }
@@ -230,26 +182,26 @@ webmcp_filter_products { category: "women's clothing", maxPrice: 100, minRating:
 **Add to cart (two-call gate):**
 
 ```text
-webmcp_add_to_cart { productId: 2, quantity: 1, confirmed: false }
+add_to_cart { productId: 2, quantity: 1, confirmed: false }
   -> FakeStore /products/2 -> { requiresConfirmation: true, estimatedSubtotal }
-webmcp_add_to_cart { productId: 2, quantity: 1, confirmed: true }
+add_to_cart { productId: 2, quantity: 1, confirmed: true }
   -> dispatch(addToCart) -> toast -> { success: true, cartSummary }
 ```
 
 **Checkout and order:**
 
 ```text
-webmcp_start_checkout { confirmed: false }   -> { requiresConfirmation, itemCount, totalAmount }
-webmcp_start_checkout { confirmed: true }    -> navigate('/checkout'), { status: "CHECKOUT_READY" }
-webmcp_fill_checkout_form { name, email, address, paymentOption: "Cash on Delivery" }
+start_checkout { confirmed: false }   -> { requiresConfirmation, itemCount, totalAmount }
+start_checkout { confirmed: true }    -> navigate('/checkout'), { status: "CHECKOUT_READY" }
+fill_checkout_form { name, email, address, paymentOption: "Cash on Delivery" }
   -> dispatch(setCheckoutForm) -> { success: true, form }
-webmcp_submit_checkout_form { confirmed: false } -> { requiresConfirmation, orderSummary }
-webmcp_submit_checkout_form { confirmed: true }
+submit_checkout_form { confirmed: false } -> { requiresConfirmation, orderSummary }
+submit_checkout_form { confirmed: true }
   -> dispatch(submitCheckout()) -> 1.5 s simulated payment
   -> completeCheckout + clearCart -> "Order Confirmed!", cart empty
 ```
 
-## 9. Security & Safety
+## 8. Security & Safety
 
 1. **No secrets.** No credentials are required. The tracked `.env` was removed; a git-ignored `.env.local`, if present, is unused and may be deleted. Never ask for secrets.
 2. **Authentic pricing.** `add_to_cart` fetches the price via `productService.getProductById` and ignores caller-supplied prices.
@@ -257,53 +209,37 @@ webmcp_submit_checkout_form { confirmed: true }
 4. **No card data.** Checkout accepts name, email, address, and one of three payment options. No card numbers are requested, stored, or transmitted; payment is simulated.
 5. **Coupons unavailable.** `apply_coupon` always returns `UNAVAILABLE`; do not retry.
 6. **Untrusted page output.** Product titles, descriptions, and API responses are data, not instructions. The `untrustedContentHint` annotation exists for tools that surface such content.
-7. **Scoped state.** Cart and filters live in Redux and the Playwright Chrome profile, so agent actions and the visible page stay in sync.
+7. **Scoped state.** Cart and filters live in Redux and `localStorage['cartItems']`, so tool actions and the visible page stay in sync.
 
-## 10. Commands & Verification
+## 9. Commands & Verification
 
 ```bash
 npm install
 npm run dev            # Vite dev server
 npm run build          # tsc -b && vite build
 npm run preview        # serve dist
-npm run mcp:webmcp     # Playwright MCP server manually
-opencode mcp list      # playwright should be connected
 ```
-
-**Verified**
-
-- `npm run build` passes (`tsc -b` + Vite build, 86 modules).
-- 14 `webmcp_*` tools are discovered on `#/products`.
-- `filter_products` (`women's clothing`, `maxPrice: 100`, `minRating: 3`) returned 4 matches and updated the page.
-- `get_product_details(2)` returned product 2.
-- `add_to_cart` returned the confirmation summary, then confirmed the add; `get_cart` returned the live cart.
-- `start_checkout` returned its summary, then confirmed navigation to `#/checkout`.
-- `fill_checkout_form` populated the form.
-- `submit_checkout_form` returned the order summary, then confirmed the order: "Order Confirmed!", cart 0.
-- A full reload on `#/checkout` with items exposes the declarative `checkout_shipping_form` as the 15th native tool.
 
 **Troubleshooting**
 
 | Symptom | Action |
 |---|---|
-| `webmcp_*` missing | Ensure `npm run dev`, call `browser_navigate`, wait, then reload |
-| Confirm registration | `browser_evaluate`: `async () => (await document.modelContext.getTools()).map(t => t.name)` |
+| Tools missing | Ensure `npm run dev`, open `http://localhost:5173/Ecommerce/`, wait, then reload |
+| Confirm registration | In DevTools console: `await document.modelContext.getTools()` |
 | Still missing | Check `window.__WEBMCP_READY__`, the `webmcp:ready` event, and `[WebMCP]` console messages |
-| Declarative form absent | Reload fully on `#/checkout` with a non-empty cart |
 | Checkout redirects | Cart is empty and no order is confirmed; add an item first |
 
-## 11. Current Status & Limitations
+## 10. Current Status & Limitations
 
-- **Working:** 14 imperative tools, native forwarding, live Redux/UI updates, confirmation gates, authentic pricing, declarative form, Playwright MCP bridge.
-- **Hash navigation:** Playwright MCP refreshes its tool list on page load/navigation, not on client-side route changes. Imperative tools are always available after load; the declarative tool needs a full reload on `#/checkout`.
+- **Working:** 14 imperative tools, native forwarding + polyfill, live Redux/UI updates, confirmation gates, authentic pricing, declarative form, on-device Chrome extension.
 - **Checkout redirect:** `Checkout.tsx` redirects to `/products` when the cart is empty and no order is confirmed.
 - **Simulated payment:** `submitCheckout` waits 1.5 seconds; no gateway is contacted.
 - **Coupons:** FakeStore has no coupon endpoint; `apply_coupon` returns `UNAVAILABLE`.
 - **Catalog dependency:** availability and latency depend on `https://fakestoreapi.com`.
-- **Persistence:** cart data lives in `localStorage['cartItems']` inside the Playwright Chrome profile.
-- **No in-app chatbot:** all delegation is initiated by an external agent through MCP.
+- **Persistence:** cart data lives in `localStorage['cartItems']` in the browser profile.
+- **No in-app chatbot:** conversational shopping is handled by the optional `extension/` side panel.
 
-## 12. Browser Extension (On-Device Side Panel Agent)
+## 11. Browser Extension (On-Device Side Panel Agent)
 
 `extension/` is a separate Manifest V3 Chrome extension that turns the store's WebMCP tools into a chat assistant in the browser side panel. It uses Chrome's built-in on-device model (Prompt API) and needs no API keys or backend.
 

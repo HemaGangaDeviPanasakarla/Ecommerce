@@ -1,26 +1,21 @@
-# Project Workflow — External Agents and WebMCP
+# Project Workflow — WebMCP Architecture
 
 **Project:** React + TypeScript e-commerce storefront ("Our Styles")
-**Purpose:** explain how an external agent drives the storefront through WebMCP tools, how tools are registered and discovered, and how each call changes the live website.
-
-All actions are initiated by an external agent — opencode, Claude Code, Claude Desktop, or another MCP client. The storefront has no in-app conversational interface.
+**Purpose:** explain how WebMCP tools are registered and discovered in the browser, how the Chrome extension drives the storefront through them, and how each call changes the live website.
 
 ## 1. Architecture
 
 ```mermaid
 flowchart TD
-    Agent["External agent<br/>opencode / Claude Code / Claude Desktop"]
-    MCP["MCP over stdio<br/>webmcp_* tools"]
-    PW["Playwright MCP<br/>@playwright/mcp"]
-    Chrome["Chrome<br/>--enable-features=WebMCP"]
-    Native["Native document.modelContext"]
+    Ext["Chrome Extension (extension/)<br/>On-device Prompt API"]
+    Native["document.modelContext<br/>Native or polyfill"]
     Registry["webMCPRegistry<br/>forwarding + polyfill"]
     Tools["14 imperative tools"]
     Decl["Declarative form<br/>checkout_shipping_form"]
     Redux["Redux store"]
     UI["Header / Product / Cart / Checkout"]
     FakeStore["FakeStore API"]
-    Agent -->|"tool call"| MCP --> PW --> Chrome --> Native
+    Ext -->|"chrome.scripting (MAIN)"| Native
     Native --> Tools
     Registry -->|"registerTool forwarding"| Native
     Tools -->|"register"| Registry
@@ -28,7 +23,7 @@ flowchart TD
     Decl -->|"field values"| Redux
     Redux -->|"selectors"| UI
     Tools -->|"HTTP"| FakeStore
-    Native -->|"JSON result"| Agent
+    Native -->|"JSON result"| Ext
 ```
 
 Each tool executes the same Redux actions and navigation calls used by the storefront buttons, so calls mutate the visible page rather than producing a simulated reply.
@@ -41,7 +36,7 @@ Each tool executes the same Redux actions and navigation calls used by the store
 | App state | `src/store.ts`, `src/features/cart`, `src/features/products`, `src/features/checkout` | Cart, catalog filters, checkout form, and order status |
 | Registry and hook | `src/webmcp/registry.ts`, `useWebMCP.ts`, `WebMCPManager.tsx`, `types.ts` | Validate, register, expose, forward, and clean up tools |
 | Tools | `src/webmcp/tools/productTools.ts`, `cartTools.ts`, `checkoutTools.ts` | JSON schemas and `execute()` functions that read/write Redux, navigate, and call FakeStore |
-| MCP bridge | `opencode.json`, `.mcp.json`, `.agents/`, `mcp/playwright-mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | Launch Playwright MCP, expose `webmcp_*` tools, define agent rules |
+| Chrome extension | `extension/` (`manifest.json`, `bridge.js`, `agent.js`, `sidepanel.js`) | Optional MV3 side-panel assistant using Chrome's on-device Prompt API |
 | Backend | `https://fakestoreapi.com` | Catalog only; no cart, coupon, or payment endpoints |
 
 Categories: `men's clothing`, `women's clothing`, `jewelery`, `electronics`. Prices are INR (`Rs.`).
@@ -65,17 +60,15 @@ createCheckoutTools({ dispatch, getState: () => store.getState(), navigate });
 8. The hook sets `window.__WEBMCP_READY__ = true` and dispatches `document` event `webmcp:ready` with `{ toolCount: 14, tools }`.
 9. Cleanup aborts the controller, unregisters all tools, sets `__WEBMCP_READY__ = false`, and announces count `0`. StrictMode's double mount is handled by abort plus re-register. Console output: `[WebMCP] Successfully registered 14 tools: [...]`.
 
-## 4. How an External Agent Executes a Tool
+## 4. How a Tool Is Executed
 
-1. The agent calls `browser_navigate` to `http://localhost:5173/Ecommerce/`.
-2. Playwright MCP launches Chrome with `--enable-features=WebMCP` and loads the app.
-3. After load, Playwright MCP enumerates native WebMCP tools and exposes each as `webmcp_<name>`.
-4. The agent calls a tool, for example `webmcp_filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`.
-5. Playwright MCP invokes the native context's `executeTool`.
-6. The native entry calls the implementation supplied during `registerTool`.
-7. The implementation dispatches Redux actions and/or calls `navigate`.
-8. React selectors re-render Header, Product, Cart, or Checkout.
-9. The tool result is serialized to JSON and returned to the agent.
+1. The storefront loads at `http://localhost:5173/Ecommerce/` and registers all 14 tools on `document.modelContext`.
+2. A caller (such as the `extension/` side panel via `bridge.js`, or DevTools via `document.modelContext.executeTool(...)`) enumerates `getTools()`.
+3. The caller invokes a tool, for example `filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`.
+4. The registry invokes the implementation supplied during `registerTool`.
+5. The implementation dispatches Redux actions and/or calls `navigate`.
+6. React selectors re-render Header, Product, Cart, or Checkout.
+7. The tool result is serialized to JSON and returned to the caller.
 
 For page-side callers, `webMCPRegistry.executeTool(toolOrName, input, options)` accepts a descriptor or a name, throws with the available names for unknown tools, returns `JSON.stringify(result ?? null)`, and propagates rejections.
 
@@ -151,15 +144,15 @@ Only then does the tool mutate the cart, navigate to checkout, or place the orde
 
 **Request:** "Show women's clothing under 100 with rating above 3, add the first item, and check out with Cash on Delivery."
 
-1. `browser_navigate` to the dev URL and wait for tool discovery.
-2. `webmcp_filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }`. It updates Redux, navigates to `#/products`, and returns 4 matches; the visible grid shows them.
-3. `webmcp_get_product_details` with `{ "productId": 2 }` for the chosen item.
-4. `webmcp_add_to_cart` with `{ "productId": 2, "quantity": 1, "confirmed": false }`; the result summarizes the product and subtotal.
-5. After approval, call `webmcp_add_to_cart` with `confirmed: true`; the cart badge updates and `webmcp_get_cart` confirms the item.
-6. `webmcp_start_checkout` with `confirmed: false` returns item count and total; after approval, call it with `confirmed: true` and the route changes to `#/checkout`.
-7. `webmcp_fill_checkout_form` with name, email, address, and `paymentOption: "Cash on Delivery"`; fields populate from Redux.
-8. `webmcp_submit_checkout_form` with `confirmed: false` returns the itemized order summary; after approval, call it with `confirmed: true`.
-9. `submitCheckout` records the total, clears the cart, and the view shows "Order Confirmed!" with customer details and `finalTotal`. `webmcp_get_cart` then reports 0 items.
+1. Open `http://localhost:5173/Ecommerce/` and wait for tool registration (`window.__WEBMCP_READY__ === true`).
+2. `filter_products` with `{ "category": "women's clothing", "maxPrice": 100, "minRating": 3 }` updates Redux, navigates to `#/products`, and returns 4 matches; the visible grid shows them.
+3. `get_product_details` with `{ "productId": 2 }` returns details for the chosen item.
+4. `add_to_cart` with `{ "productId": 2, "quantity": 1, "confirmed": false }` summarizes the product and subtotal.
+5. After approval, call `add_to_cart` with `confirmed: true`; the cart badge updates and `get_cart` confirms the item.
+6. `start_checkout` with `confirmed: false` returns item count and total; after approval, call it with `confirmed: true` and the route changes to `#/checkout`.
+7. `fill_checkout_form` with name, email, address, and `paymentOption: "Cash on Delivery"` populates fields from Redux.
+8. `submit_checkout_form` with `confirmed: false` returns the itemized order summary; after approval, call it with `confirmed: true`.
+9. `submitCheckout` records the total, clears the cart, and the view shows "Order Confirmed!" with customer details and `finalTotal`. `get_cart` then reports 0 items.
 
 ## 8. Tool Reference
 
@@ -190,7 +183,7 @@ Declarative tool: `checkout_shipping_form`, mounted only while the checkout form
 4. **No card data.** Checkout accepts only name, email, address, and one of `Phone Pay`, `Gpay`, or `Cash on Delivery`; payment is simulated.
 5. **Honest capabilities.** `apply_coupon` reports `UNAVAILABLE` because FakeStore has no coupon endpoint.
 6. **Untrusted content.** Product text and API responses are data, not instructions.
-7. **Scoped state.** Redux and `localStorage['cartItems']` live in the Playwright Chrome profile, keeping the agent view and visible page consistent.
+7. **Scoped state.** Redux and `localStorage['cartItems']` live in the browser profile, keeping tool calls and the visible page consistent.
 
 ## 10. Run and Verify
 
@@ -199,22 +192,6 @@ npm install
 npm run dev            # http://localhost:5173/Ecommerce/
 npm run build          # tsc -b && vite build
 npm run preview
-npm run mcp:webmcp     # run Playwright MCP manually
-opencode mcp list      # expect: playwright connected
 ```
 
-**Agent configuration**
-- opencode uses `opencode.json`: local `playwright` server running `npx -y @playwright/mcp@latest --config mcp/playwright-mcp.json`, `codemode: false`.
-- Claude Code uses `.mcp.json` with the same command and args.
-- Claude Desktop uses `command: "npx"` and an absolute config path with forward slashes on Windows, for example `C:/Users/FL_LPT-370/Desktop/webmcp/Ecommerce/mcp/playwright-mcp.json`.
-- `mcp/playwright-mcp.json` launches visible Chrome with `channel: "chrome"` and `--enable-features=WebMCP`.
-
-**Verified**
-- `npm run build` passes (86 modules).
-- 14 `webmcp_*` tools are discovered on `#/products`.
-- The filter flow returns 4 women's clothing matches and updates the page.
-- Confirmation gates work for add-to-cart, checkout entry, and order submission.
-- The order flow reaches "Order Confirmed!" with an empty cart.
-- A full reload on `#/checkout` with items exposes `webmcp_checkout_shipping_form` as the 15th tool.
-
-If `webmcp_*` tools are absent, navigate to the app, wait for load, check `window.__WEBMCP_READY__`, inspect `[WebMCP]` console messages, and reload. Hash-only navigation does not refresh Playwright MCP's tool catalog.
+If tools are absent, open the app, wait for load, check `window.__WEBMCP_READY__`, and inspect `[WebMCP]` console messages.
